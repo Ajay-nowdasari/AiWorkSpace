@@ -1,15 +1,17 @@
 import streamlit as st
 import io, re
-from google import genai
+# from google import genai
 import PyPDF2
 from docx import Document
 from pptx import Presentation
 from reportlab.platypus import SimpleDocTemplate, Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.pagesizes import A4
-import firebase_admin
-from firebase_admin import credentials, firestore
+from services.firebase_init import initialize_firebase
 import os
+from firebase_admin import firestore 
+import google.genai as genai  # Correct import
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 st.set_page_config(
     page_title="Summarizer Lab",
     layout="wide",
@@ -59,40 +61,22 @@ if not is_logged_in:
 
 user_uid = st.session_state.get("user_uid")
 
-def initialize_firebase():
-    if not firebase_admin._apps:
-        try:
-            cred = credentials.Certificate({
-                "type": "service_account",
-                "project_id": os.getenv("FIREBASE_PROJECT_ID"),
-                "private_key": os.getenv("FIREBASE_PRIVATE_KEY").replace("\\n", "\n"),
-                "client_email": os.getenv("FIREBASE_CLIENT_EMAIL"),
-
-                # 🔑 REQUIRED EXTRA FIELDS
-                "token_uri": "https://oauth2.googleapis.com/token",
-                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-            })
-
-            firebase_admin.initialize_app(cred)
-
-        except Exception as e:
-            raise RuntimeError(f"Firebase Initialization Failed: {e}")
-
-    return firestore.client()
-
-
 firestore_db = initialize_firebase()
 
 user_uid = st.session_state.get("user_uid")
-firestore_db = firestore.client()
-summary_col = (
-    firestore_db
-    .collection("users")
-    .document(user_uid)
-    .collection("documents")
-    .document("summarized")
-    .collection("items")
-)
+
+if firestore_db is None:
+    st.warning("Firebase not configured. Firestore operations are disabled (demo mode).")
+    summary_col = None
+else:
+    summary_col = (
+        firestore_db
+        .collection("users")
+        .document(user_uid)
+        .collection("documents")
+        .document("summarized")
+        .collection("items")
+    )
 
 def shorten_title(title, max_len=40):
     if len(title) <= max_len:
@@ -134,7 +118,7 @@ if "assistant_chat" not in st.session_state:
     st.session_state.assistant_chat = []
 import os
 # -------------------- AI Client --------------------
-client = genai.Client(API_KEY = os.getenv("GEMINI_API_KEY"))
+# client = genai.Client(API_KEY = os.getenv("GEMINI_API_KEY"))
 
 # -------------------- Helpers --------------------
 def extract_text_from_any(uploaded_file):
@@ -303,6 +287,9 @@ def store_summary_chunks(summary_doc_ref, summary_text):
             "order": idx          # preserves original order (IMPORTANT later)
         })
 def load_user_summaries():
+    if not summary_col:
+        return []
+
     docs = (
         summary_col
         .order_by("created_at", direction=firestore.Query.DESCENDING)
@@ -341,23 +328,29 @@ with st.sidebar:
             st.rerun()
 
     if st.button("🗑️ Clear All Summaries"):
-        for doc in summary_col.stream():
-            for c in doc.reference.collection("chunks").stream():
-                c.reference.delete()
-            doc.reference.delete()
+        if summary_col:
+            for doc in summary_col.stream():
+                for c in doc.reference.collection("chunks").stream():
+                    c.reference.delete()
+                doc.reference.delete()
 
-        st.session_state.pop("summary_text", None)
-        st.rerun()
+            st.session_state.pop("summary_text", None)
+            st.rerun()
+        else:
+            st.info("Running in demo mode: nothing to delete from Firestore.")
 
 if "active_summary_id" in st.session_state:
-    doc_ref = summary_col.document(st.session_state.active_summary_id)
-    chunks = doc_ref.collection("chunks").stream()
+    if summary_col:
+        doc_ref = summary_col.document(st.session_state.active_summary_id)
+        chunks = doc_ref.collection("chunks").stream()
 
-    summary_text = "\n\n".join(
-        c.to_dict()["text"] for c in chunks
-    )
+        summary_text = "\n\n".join(
+            c.to_dict()["text"] for c in chunks
+        )
 
-    st.session_state.summary_text = summary_text
+        st.session_state.summary_text = summary_text
+    else:
+        st.warning("Cannot load a saved summary in demo mode.")
 def generate_title_from_content(content):
     prompt = (
         "Generate a short, clear academic title (max 8 words) "
@@ -374,17 +367,21 @@ def generate_title_from_content(content):
 # 1. Generate title from document content
 doc_title = generate_title_from_content(st.session_state.summary_output)
 
-# 2. Create Firestore document
-summary_doc_ref = summary_col.document()
+# 2. Create Firestore document (if available)
+if summary_col:
+    from firebase_admin import firestore as _firestore
+    summary_doc_ref = summary_col.document()
+    summary_doc_ref.set({
+        "title": doc_title,
+        "created_at": _firestore.SERVER_TIMESTAMP,
+        "source": "summarizer"
+    })
+    summary_output1 = st.session_state.summary_output
+    # 3. Store chunks
+    store_summary_chunks(summary_doc_ref, summary_output1)
 
-summary_doc_ref.set({
-    "title": doc_title,
-    "created_at": firestore.SERVER_TIMESTAMP,
-    "source": "summarizer"
-})
-summary_output1=st.session_state.summary_output
-# 3. Store chunks
-store_summary_chunks(summary_doc_ref,summary_output1 )
-
-# 4. Track active summary
-st.session_state.active_summary_id = summary_doc_ref.id
+    # 4. Track active summary
+    st.session_state.active_summary_id = summary_doc_ref.id
+else:
+    st.info("Running in demo mode: summary not saved to Firestore.")
+    st.session_state.active_summary_id = "demo"

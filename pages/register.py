@@ -1,6 +1,5 @@
 import streamlit as st
-import firebase_admin
-from firebase_admin import credentials, firestore
+from services.firebase_init import initialize_firebase
 import requests
 import os
 
@@ -36,33 +35,36 @@ div.stButton > button {
 """, unsafe_allow_html=True)
 
 # ------------------ FIREBASE INIT ------------------
-def initialize_firebase():
-    if not firebase_admin._apps:
-        cred = credentials.Certificate({
-            "type": "service_account",
-            "project_id": os.getenv("FIREBASE_PROJECT_ID"),
-            "client_email": os.getenv("FIREBASE_CLIENT_EMAIL"),
-            "private_key": os.getenv("FIREBASE_PRIVATE_KEY").replace("\\n", "\n"),
-            "token_uri": "https://oauth2.googleapis.com/token",
-            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-        })
-        firebase_admin.initialize_app(cred)
-    return firestore.client()
-
 firestore_db = initialize_firebase()
 
 # ------------------ FIREBASE SIGN-UP (REST) ------------------
 def firebase_sign_up(email, password):
+    api_key = os.getenv("FIREBASE_WEB_API_KEY")
+    if not api_key:
+        # Demo behavior
+        class DemoResp:
+            status_code = 200
+            def json(self):
+                return {"localId": "demo_user", "email": email}
+        return DemoResp()
+
     url = (
         "https://identitytoolkit.googleapis.com/v1/"
-        f"accounts:signUp?key={os.getenv('FIREBASE_WEB_API_KEY')}"
+        f"accounts:signUp?key={api_key}"
     )
     payload = {
         "email": email,
         "password": password,
         "returnSecureToken": True
     }
-    return requests.post(url, json=payload)
+    try:
+        return requests.post(url, json=payload, timeout=10)
+    except Exception as e:
+        class ErrResp:
+            status_code = 500
+            def json(self_inner):
+                return {"error": {"message": str(e)}}
+        return ErrResp()
 
 # ------------------ UI ------------------
 st.markdown("<h1 class='title-text'>🛡️ Create Account</h1>", unsafe_allow_html=True)
@@ -86,19 +88,26 @@ if st.button("Sign Up"):
             data = res.json()
             uid = data["localId"]
 
-            firestore_db.collection("users").document(uid).set({
-                "profile": {
-                    "email": email,
-                    "name": email.split("@")[0],
-                    "level": "student",
-                    "created_at": firestore.SERVER_TIMESTAMP
-                },
-                "preferences": {
-                    "font": "Poppins",
-                    "tone": "professional",
-                    "theme": "light"
-                }
-            })
+            if firestore_db:
+                try:
+                    from firebase_admin import firestore as _firestore
+                    firestore_db.collection("users").document(uid).set({
+                        "profile": {
+                            "email": email,
+                            "name": email.split("@")[0],
+                            "level": "student",
+                            "created_at": _firestore.SERVER_TIMESTAMP
+                        },
+                        "preferences": {
+                            "font": "Poppins",
+                            "tone": "professional",
+                            "theme": "light"
+                        }
+                    })
+                except Exception as e:
+                    st.warning(f"Could not write to Firestore: {e}")
+            else:
+                st.info("Running in demo mode: account not saved to Firestore.")
 
             st.success("Account created successfully. Please sign in.")
             st.switch_page("pages/login.py")

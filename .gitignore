@@ -1,0 +1,23 @@
+# Virtual environments
+venv/
+env/
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# macOS
+.DS_Store
+
+# Service account (do not commit credentials)
+service_account.json
+
+# IDE settings
+.vscode/
+.idea/
+
+# Streamlit static
+.streamlit/

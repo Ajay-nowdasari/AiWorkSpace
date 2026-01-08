@@ -111,19 +111,32 @@ def extract_text_from_any(uploaded_file):
         return None
 
 def call_research_ai(user_query, context_text=None, is_summary=False):
-    system_instr = "You are an Academic Research Mentor."
-    if context_text:
-        system_instr += f" Context: {context_text[:18000]}."
-    if is_summary:
-        user_query = "Provide a comprehensive summary: Abstract, Key Findings, and Technical Implications."
-    try:
-        response = client.models.generate_content(
-            model="gemini-2.5-flash-lite", 
-            contents=user_query, 
-            config={"system_instruction": system_instr}
-        )
-        return response.text
-    except Exception as e: return f"AI Error: {e}"
+    
+    model_list = ["gemini-1.5-flash", "gemini-1.5-flash-8b", "gemini-1.5-pro"]
+    for model_name in model_list:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                system_instruction=system_instr
+            )
+            return response.text
+        except Exception as e:
+            if "503" in str(e):
+                continue  # Try next model
+            raise
+    return "Service temporarily unavailable—try again later."
+import time
+def safe_generate_content(client, **kwargs):
+    for attempt in range(3):
+        try:
+            return client.models.generate_content(**kwargs).text
+        except Exception as e:
+            if "503" in str(e) and attempt < 2:
+                time.sleep(2 ** attempt)  # 1s, 2s, 4s backoff
+                continue
+            raise
+
 
 if "research_chat_history" not in st.session_state: st.session_state.research_chat_history = []
 if "active_context" not in st.session_state: st.session_state.active_context = ""
