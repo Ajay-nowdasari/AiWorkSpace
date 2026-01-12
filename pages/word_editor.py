@@ -11,18 +11,20 @@ from reportlab.lib.pagesizes import A4
 from services.firebase_init import initialize_firebase
 from firebase_admin import firestore as _firestore  # Fixed
 import os
+from google.genai.types import GenerateContentConfig  # Add import at top
+
 
 st.set_page_config(page_title="Summarizer Lab", layout="wide", initial_sidebar_state="collapsed")
 
-st.markdown("""
-<style>
-.stApp { background-color: #FAF8F7; color: #1A1A1A; font-family: 'Inter', sans-serif; }
-div.stButton > button { border-radius: 12px; background-color: white; color: black; border: none; height: 3.2em; width: 80%; font-weight: 600; transition: all 0.3s ease; }
-div.stButton > button:hover { background-color: #FF4520; color: white !important; }
-hr { border-top: 1px solid #E0DEDD; }
-.summary-scroll { max-height: 420px; overflow-y: auto; padding: 15px; background-color: #FFFFFF; border-radius: 10px; border: 1px solid #E0DEDD; }
-</style>
-""", unsafe_allow_html=True)
+# st.markdown("""
+# <style>
+# .stApp { background-color: #FAF8F7; color: #1A1A1A; font-family: 'Inter', sans-serif; }
+# div.stButton > button { border-radius: 12px; background-color: white; color: black; border: none; height: 3.2em; width: 80%; font-weight: 600; transition: all 0.3s ease; }
+# div.stButton > button:hover { background-color: #FF4520; color: white !important; }
+# hr { border-top: 1px solid #E0DEDD; }
+# .summary-scroll { max-height: 420px; overflow-y: auto; padding: 15px; background-color: #FFFFFF; border-radius: 10px; border: 1px solid #E0DEDD; }
+# </style>
+# """, unsafe_allow_html=True)
 
 # Auth check
 is_logged_in = st.session_state.get('logged_in', False)
@@ -47,10 +49,15 @@ else:
 # Navbar
 h_cols = st.columns([2, 0.9, 0.9, 0.9, 1.5, 0.8, 1], vertical_alignment="center")
 with h_cols[0]: st.markdown("<h3 style='margin:0;'>🚀 AI Mentor</h3>", unsafe_allow_html=True)
-with h_cols[1]: if st.button("PPT 🖼️", use_container_width=True): st.switch_page("pages/ppt_editor.py")
-with h_cols[2]: if st.button("Word 📝", use_container_width=True): st.switch_page("pages/word_editor.py")
-with h_cols[3]: if st.button("Notes 📓", use_container_width=True): st.switch_page("pages/note.py")
-with h_cols[4]: if st.button("Summarizer📝", use_container_width=True): st.switch_page("pages/Summarizer.py")
+with h_cols[1]: 
+    if st.button("PPT 🖼️", use_container_width=True): st.switch_page("pages\\ppt_editor.py")
+with h_cols[2]: 
+    if st.button("Word 📝", use_container_width=True): st.switch_page("pages\\word_editor.py")
+with h_cols[3]: 
+    if st.button("Notes 📓", use_container_width=True): st.switch_page("pages\\note.py")
+with h_cols[4]: 
+    if st.button("Summarizer📝", use_container_width=True): st.switch_page("pages\\Summarizer.py")
+
 with h_cols[6]: 
     if st.button("Logout 🚪", use_container_width=True):
         st.session_state.logged_in = False
@@ -74,7 +81,7 @@ client = genai.Client(api_key=API_KEY)  # Fixed
 
 def safe_generate_content(client, prompt, system_instr="", max_retries=3):
     """Retry with backoff for 503 errors"""
-    model_list = ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-1.5-flash-8b"]
+    model_list = ["gemini-2.5-flash", "gemini-1.5-flash-latest", "gemini-1.5-pro"]
     
     for model_name in model_list:
         for attempt in range(max_retries):
@@ -82,8 +89,12 @@ def safe_generate_content(client, prompt, system_instr="", max_retries=3):
                 response = client.models.generate_content(
                     model=model_name,
                     contents=prompt,
-                    system_instruction=system_instr
+                    config=GenerateContentConfig(
+                        system_instruction=system_instr
+                    )
+                    
                 )
+
                 return response.text.strip()
             except Exception as e:
                 if "503" in str(e) and attempt < max_retries - 1:
